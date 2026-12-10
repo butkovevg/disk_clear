@@ -1,15 +1,71 @@
-# This is a sample Python script.
+"""HTTP-слой: middleware (request_id + access-log), обработчики ошибок, роутеры."""
 
-# Press Shift+F10 to execute it or replace it with your code.
-# Press Double Shift to search everywhere for classes, files, tool windows, actions, and settings.
+from __future__ import annotations
+
+import time
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from app.api.routes import router
+from app.core.config import get_settings
+from app.core.logging import get_logger, request_id_ctx, setup_logging
+
+logger = get_logger("app.request")
 
 
-def print_hi(name):
-    print(f'Hi, {name}')  # Press Ctrl+F8 to toggle the breakpoint.
+def create_app() -> FastAPI:
+    settings = get_settings()
+    setup_logging(settings.log_level, settings.log_json)
+
+    app = FastAPI(
+        title="File Formats API",
+        version="1.0.0",
+        description="Определение форматов файлов в директории",
+    )
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:16]
+        token = request_id_ctx.set(request_id)
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+            logger.exception(
+                "unhandled error",
+                extra={
+                    "http_method": request.method,
+                    "http_path": request.url.path,
+                    "elapsed_ms": elapsed_ms,
+                },
+            )
+            request_id_ctx.reset(token)
+            return JSONResponse(
+                status_code=500,
+                content={"detail": "Internal Server Error", "request_id": request_id},
+            )
+
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        logger.info(
+            "request finished",
+            extra={
+                "http_method": request.method,
+                "http_path": request.url.path,
+                "http_status": response.status_code,
+                "elapsed_ms": elapsed_ms,
+                "client_ip": request.client.host if request.client else None,
+            },
+        )
+        response.headers["X-Request-ID"] = request_id
+        request_id_ctx.reset(token)
+        return response
+
+    app.include_router(router)
+    logger.info("application started", extra={"app": settings.app_name})
+    return app
 
 
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
-
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+app = create_app()
