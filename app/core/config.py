@@ -22,7 +22,7 @@ def _int_env(name: str, default: int) -> int:
 @dataclass(frozen=True, slots=True)
 class Settings:
     app_name: str = "file-formats-api"
-    log_level: str = os.getenv("LOG_LEVEL", "INFO")
+    log_level: str = os.getenv("LOG_LEVEL", "DEBUG")
     # LOG_JSON=0 -> человекочитаемый формат (удобно локально), по умолчанию JSON
     log_json: bool = os.getenv("LOG_JSON", "1") not in {"0", "false", "False"}
 
