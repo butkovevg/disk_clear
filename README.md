@@ -6,6 +6,8 @@
 
 ```bash
 pip install -r requirements.txt
+
+#app.main:app — это буквально <папка>.<файл>:<переменная>
 uvicorn app.main:app --reload --port 8000
 # Swagger UI: http://127.0.0.1:8000/docs
 ```

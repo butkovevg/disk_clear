@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.core.logging import get_logger
+from app.core.log_config import get_logger
 
 logger = get_logger(__name__)
 

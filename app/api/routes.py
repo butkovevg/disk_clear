@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
-from app.core.logging import get_logger
+from app.core.log_config import get_logger
 from app.schemas import DirectoryFormatsResponse, FormatStat
 from app.services.paths import PathNotAllowedError, resolve_directory
 from app.services.scanner import scan_directory

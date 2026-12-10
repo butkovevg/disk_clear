@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import router
 from app.core.config import get_settings
-from app.core.logging import get_logger, request_id_ctx, setup_logging
+from app.core.log_config import get_logger, request_id_ctx, setup_logging
 
 logger = get_logger("app.request")
 
