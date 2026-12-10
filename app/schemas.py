@@ -23,3 +23,26 @@ class DirectoryFormatsResponse(BaseModel):
     dirs_scanned: int = Field(description="Сколько директорий просмотрено")
     skipped_dirs: int = Field(description="Сколько директорий пропущено из-за ошибок доступа")
     elapsed_ms: float = Field(description="Время выполнения в миллисекундах")
+
+
+class FindByFormatResponse(BaseModel):
+    """Результат поиска файлов по формату."""
+
+    path: str = Field(description="Абсолютный путь просканированной директории")
+    format: str = Field(description="Запрошенный формат в нормализованном виде (нижний регистр)")
+    matched_formats: list[str] = Field(
+        description="Какие расширения считались совпадением (синонимы), например ['jfif','jpe','jpeg','jpg']"
+    )
+    recursive: bool = Field(description="Обходились ли поддиректории")
+    count: int = Field(description="ВСЕГО найденных файлов (не зависит от limit/offset)")
+    returned: int = Field(description="Сколько путей в этом ответе")
+    limit: int = Field(description="Размер страницы")
+    offset: int = Field(description="Смещение страницы")
+    truncated: bool = Field(description="true, если в ответе не все найденные файлы (count > offset + returned)")
+    next_offset: int | None = Field(
+        default=None, description="offset для следующей страницы; null, если файлов больше нет"
+    )
+    files: list[str] = Field(description="Абсолютные пути найденных файлов (по возрастанию)")
+    dirs_scanned: int = Field(description="Сколько директорий просмотрено (диагностика)")
+    skipped_dirs: int = Field(description="Сколько директорий пропущено из-за ошибок доступа")
+    elapsed_ms: float = Field(description="Время выполнения в миллисекундах")

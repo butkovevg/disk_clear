@@ -9,9 +9,14 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.core.log_config import get_logger
-from app.schemas import DirectoryFormatsResponse, FormatStat
+from app.schemas import DirectoryFormatsResponse, FindByFormatResponse, FormatStat
 from app.services.paths import PathNotAllowedError, resolve_directory
-from app.services.scanner import scan_directory
+from app.services.scanner import (
+    find_files_by_format,
+    format_variants,
+    normalize_format,
+    scan_directory,
+)
 
 router = APIRouter(tags=["files"])
 logger = get_logger(__name__)
@@ -125,3 +130,132 @@ async def get_directory_formats(
 @router.get("/health", summary="Проверка живости")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@router.get(
+    "/api/v1/files/find",
+    response_model=FindByFormatResponse,
+    summary="Найти файлы по формату",
+    description=(
+        "Ищет файлы с указанным расширением. Регистр не важен, поддерживаются "
+        "синонимы (jpg/jpeg, yml/yaml, tif/tiff, txt/text, htm/html, md/markdown). "
+        "Понимает формат в виде `png`, `.PNG`, `*.png`. Скрытые файлы включаются, "
+        "симлинки не разыменовываются."
+    ),
+    responses={
+        400: {"description": "Некорректный формат или путь не директория"},
+        404: {"description": "Директория не найдена"},
+        413: {"description": "Найдено больше MAX_FILES файлов"},
+    },
+)
+async def find_files_by_format_endpoint(
+    path: str = Query(..., description="Путь к директории", examples=["C:\\Users\\Public\\Documents"]),
+    format: str = Query(..., description="Формат/расширение в любом регистре", examples=["PNG"]),
+    recursive: bool = Query(True, description="Обходить вложенные директории"),
+    limit: int = Query(1000, ge=1, le=10_000, description="Сколько путей вернуть"),
+    offset: int = Query(0, ge=0, le=10_000_000, description="Смещение для пагинации"),
+) -> FindByFormatResponse:
+    started = time.perf_counter()
+    settings = get_settings()
+
+    logger.info(
+        "find requested",
+        extra={"requested_path": path, "format_raw": format, "recursive": recursive,
+               "limit": limit, "offset": offset},
+    )
+
+    # 1. Нормализация формата — до обращения к диску, чтобы дешёвая валидация была первой
+    try:
+        fmt = normalize_format(format)
+    except ValueError as exc:
+        logger.warning("invalid format", extra={"format_raw": format, "reason": str(exc)})
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid format: {format!r}",
+        ) from None
+
+    # 2. Валидация пути
+    try:
+        directory = resolve_directory(path)
+    except FileNotFoundError:
+        logger.warning("directory not found", extra={"requested_path": path})
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Directory not found: {path}",
+        ) from None
+    except NotADirectoryError:
+        logger.warning("path is not a directory", extra={"requested_path": path})
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Path is not a directory: {path}",
+        ) from None
+    except PathNotAllowedError:
+        logger.warning("path not allowed", extra={"requested_path": path})
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Path is outside the allowed roots",
+        ) from None
+
+    # 3. Поиск в threadpool (блокирующий I/O)
+    try:
+        result = await run_in_threadpool(
+            find_files_by_format,
+            directory,
+            fmt,
+            recursive=recursive,
+            max_depth=settings.max_depth,
+            max_files=settings.max_files,
+        )
+    except RuntimeError as exc:
+        logger.warning("too many files", extra={"directory": str(directory), "reason": str(exc)})
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=str(exc),
+        ) from None
+    except Exception:
+        logger.exception("find failed", extra={"directory": str(directory), "format": fmt})
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to scan directory",
+        ) from None
+
+    matches = result.files
+    total = len(matches)
+    page = matches[offset : offset + limit]
+    truncated = offset + len(page) < total
+    next_offset = offset + len(page) if truncated else None
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+
+    logger.info(
+        "find completed",
+        extra={
+            "directory": str(directory),
+            "format": fmt,
+            "matched_formats": sorted(format_variants(fmt)),
+            "recursive": recursive,
+            "count": total,
+            "returned": len(page),
+            "limit": limit,
+            "offset": offset,
+            "dirs_scanned": result.dirs_scanned,
+            "skipped_dirs": result.skipped_dirs,
+            "elapsed_ms": elapsed_ms,
+        },
+    )
+
+    return FindByFormatResponse(
+        path=str(directory),
+        format=fmt,
+        matched_formats=sorted(format_variants(fmt)),
+        recursive=recursive,
+        count=total,
+        returned=len(page),
+        limit=limit,
+        offset=offset,
+        truncated=truncated,
+        next_offset=next_offset,
+        files=page,
+        dirs_scanned=result.dirs_scanned,
+        skipped_dirs=result.skipped_dirs,
+        elapsed_ms=elapsed_ms,
+    )

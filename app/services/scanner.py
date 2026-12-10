@@ -98,3 +98,113 @@ def scan_directory(root: Path, *, recursive: bool = True, max_depth: int = 64) -
         dirs_scanned=dirs_scanned,
         skipped_dirs=skipped_dirs,
     )
+
+
+# ─── Поиск файлов по формату ─────────────────────────────────────────────────
+# Группы синонимов: любой член группы считается тем же форматом.
+EXTENSION_ALIASES: tuple[frozenset[str], ...] = (
+    frozenset({"jpg", "jpeg", "jpe", "jfif"}),
+    frozenset({"tif", "tiff"}),
+    frozenset({"yml", "yaml"}),
+    frozenset({"htm", "html"}),
+    frozenset({"mpg", "mpeg", "mpe"}),
+    frozenset({"mid", "midi"}),
+    frozenset({"txt", "text"}),
+    frozenset({"md", "markdown"}),
+    frozenset({"tga", "icb", "vda", "vst"}),
+)
+
+
+def _alias_map() -> dict[str, set[str]]:
+    mapping: dict[str, set[str]] = {}
+    for group in EXTENSION_ALIASES:
+        for ext in group:
+            mapping.setdefault(ext, set()).update(group)
+    return mapping
+
+
+_ALIASES = _alias_map()
+
+
+def normalize_format(raw: str) -> str:
+    """Приводит пользовательский ввод к расширению: '*.PNG' -> 'png'.
+
+    Поддерживает «человеческие» варианты: 'png', '.PNG', '*.png', ' PNG '.
+    """
+    fmt = (raw or "").strip().lower()
+    # убираем glob-мусор, если пользователь по привычке написал *.ext
+    while fmt[:1] in {"*", "."}:
+        fmt = fmt[1:]
+    if not fmt:
+        raise ValueError("format must not be empty")
+    # 'arch.tar.gz' -> 'gz', как и в detect_format (сравниваем последний суффикс)
+    if "/" in fmt or "\\" in fmt:
+        raise ValueError(f"format must be an extension, got: {raw!r}")
+    return fmt.rsplit(".", 1)[-1]
+
+
+def format_variants(fmt: str) -> set[str]:
+    """Возвращает все расширения, которые считаются этим форматом."""
+    if fmt in {NO_EXTENSION, "none"}:
+        return {NO_EXTENSION}
+    return _ALIASES.get(fmt, {fmt}) | {fmt}
+
+
+@dataclass(slots=True)
+class FindResult:
+    files: list[str]
+    dirs_scanned: int
+    skipped_dirs: int
+
+
+def find_files_by_format(
+    root: Path,
+    fmt: str,
+    *,
+    recursive: bool = True,
+    max_depth: int = 64,
+    max_files: int = 200_000,
+) -> FindResult:
+    """Ищет файлы с расширением `fmt` (с учётом синонимов) и возвращает
+    отсортированный список абсолютных путей.
+
+    Скрытые файлы и папки включаются; симлинки не разыменовываются
+    (защита от циклов и выхода за пределы корня).
+
+    :raises RuntimeError: если найдено больше max_files файлов
+    """
+    targets = format_variants(fmt)
+    found: list[str] = []
+    dirs_scanned = 0
+    skipped_dirs = 0
+
+    stack: list[tuple[str, int]] = [(os.fspath(root), 0)]
+    while stack:
+        current, depth = stack.pop()
+        dirs_scanned += 1
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if recursive and depth < max_depth:
+                                stack.append((entry.path, depth + 1))
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue  # симлинки, сокеты, fifo
+                    except OSError as exc:
+                        logger.warning(
+                            "skipped entry", extra={"entry_path": entry.path, "reason": str(exc)}
+                        )
+                        continue
+
+                    if detect_format(entry.name) in targets:
+                        found.append(entry.path)  # entry.path уже абсолютный
+                        if len(found) > max_files:
+                            raise RuntimeError(f"too many matching files (> {max_files})")
+        except OSError as exc:
+            skipped_dirs += 1
+            logger.warning("cannot read directory", extra={"dir_path": current, "reason": str(exc)})
+
+    found.sort()
+    return FindResult(files=found, dirs_scanned=dirs_scanned, skipped_dirs=skipped_dirs)
