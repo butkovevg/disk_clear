@@ -46,3 +46,30 @@ class FindByFormatResponse(BaseModel):
     dirs_scanned: int = Field(description="Сколько директорий просмотрено (диагностика)")
     skipped_dirs: int = Field(description="Сколько директорий пропущено из-за ошибок доступа")
     elapsed_ms: float = Field(description="Время выполнения в миллисекундах")
+
+
+class FormatCategory(BaseModel):
+    """Одна категория форматов."""
+
+    category: str = Field(description="Машинное имя: images, video, archives, executables, other…")
+    title: str = Field(description="Человекочитаемое название: «Изображения», «Архивы и сжатые данные»")
+    formats: list[str] = Field(description="Форматы этой категории (по возрастанию)")
+    file_count: int = Field(description="Сколько файлов в категории")
+    size_bytes: int = Field(description="Суммарный размер файлов категории в байтах")
+
+
+class DirectoryCategoriesResponse(BaseModel):
+    """Форматы директории, сгруппированные по категориям."""
+
+    path: str = Field(description="Абсолютный путь просканированной директории")
+    recursive: bool = Field(description="Обходились ли поддиректории")
+    categories: list[FormatCategory] = Field(
+        description="Только непустые категории, в фиксированном порядке"
+    )
+    total_categories: int = Field(description="Сколько категорий получилось (len(categories))")
+    total_formats: int = Field(description="Сколько уникальных форматов найдено")
+    total_files: int = Field(description="Всего файлов; равно сумме file_count по категориям")
+    total_size_bytes: int = Field(description="Суммарный размер; равен сумме size_bytes")
+    dirs_scanned: int = Field(description="Сколько директорий просмотрено")
+    skipped_dirs: int = Field(description="Сколько директорий пропущено из-за ошибок доступа")
+    elapsed_ms: float = Field(description="Время выполнения в миллисекундах")

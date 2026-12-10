@@ -4,11 +4,11 @@
 
 ## Запуск
 
+Структура папок и файлов — в [STRUCTURE.md](STRUCTURE.md).
+
 ```bash
 pip install -r requirements.txt
-
-#app.main:app — это буквально <папка>.<файл>:<переменная>
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000   # из корня проекта!
 # Swagger UI: http://127.0.0.1:8000/docs
 ```
 
@@ -48,14 +48,129 @@ curl "http://127.0.0.1:8000/api/v1/directory/formats?path=/var/log&recursive=fal
 Параметры: `path` (обязательный), `recursive` (по умолчанию `true`).
 Коды ответа: `200`, `400` (не директория / путь запрещён), `404` (нет пути), `413` (слишком много файлов), `500`.
 
+## 2. Поиск файлов по формату
+
+`GET /api/v1/files/find?path=<директория>&format=<формат>`
+
+Возвращает количество найденных файлов и список их абсолютных путей.
+
+| Параметр | Обяз. | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | да | — | Путь к директории |
+| `format` | да | — | Расширение в **любом регистре**: `png`, `.PNG`, `*.Png`, ` yml ` |
+| `recursive` | нет | `true` | Обходить поддиректории |
+| `limit` | нет | `1000` | Сколько путей вернуть (1…10000) |
+| `offset` | нет | `0` | Смещение для пагинации |
+
+```bash
+curl "http://127.0.0.1:8000/api/v1/files/find?path=/var/log&format=LOG"
+```
+
+```json
+{
+  "path": "/home/user/sample_dir",
+  "format": "jpg",
+  "matched_formats": ["jfif", "jpe", "jpeg", "jpg"],
+  "recursive": true,
+  "count": 3,
+  "returned": 3,
+  "limit": 1000,
+  "offset": 0,
+  "truncated": false,
+  "next_offset": null,
+  "files": [
+    "/home/user/sample_dir/pics/cat.JPEG",
+    "/home/user/sample_dir/pics/dog.jpg",
+    "/home/user/sample_dir/sub/photo.JPG"
+  ],
+  "dirs_scanned": 7,
+  "skipped_dirs": 0,
+  "elapsed_ms": 13.32
+}
+```
+
+Поведение, согласованное заранее:
+
+- **Регистр не важен**, формат нормализуется: `PNG`, `.png`, `*.PNG` → `png`.
+- **Синонимы** считаются одним форматом, исходные расширения видны в `matched_formats`:
+  `jpg ↔ jpeg ↔ jpe ↔ jfif`, `tif ↔ tiff`, `yml ↔ yaml`, `txt ↔ text`, `htm ↔ html`, `md ↔ markdown`, `mpg ↔ mpeg ↔ mpe`, `mid ↔ midi`.
+- **Скрытые файлы и папки включаются** (`.hidden/config.png` попадёт в результат).
+- **Симлинки не разыменовываются** — защита от циклов и выхода за `ALLOWED_ROOTS`.
+- **Пагинация:** `count` — всегда полное число найденных, `files` — не больше `limit`. Продолжение: `offset=<next_offset>`, пока `next_offset != null`.
+- Сортировка — по возрастанию пути, поэтому страницы не пересекаются и не «съезжают».
+
+Коды ответа: `200` (в том числе при 0 совпадений — пустой `files`), `400` (некорректный формат / путь не директория / путь вне `ALLOWED_ROOTS`), `404` (нет директории), `413` (совпадений больше `MAX_FILES`), `422` (невалидный `limit`/`offset`).
+
+## 3. Форматы по категориям
+
+`GET /api/v1/directory/categories?path=<директория>&recursive=true`
+
+Принимает **те же параметры**, что `/api/v1/directory/formats`, и работает поверх того же
+`scan_directory` — второго обхода диска нет, группировка это чистая функция над готовой статистикой.
+
+```bash
+curl "http://127.0.0.1:8000/api/v1/directory/categories?path=C:\Users\Public"
+```
+
+```json
+{
+  "path": "/home/user/sample_dir",
+  "recursive": true,
+  "categories": [
+    {"category": "images", "title": "Изображения", "formats": ["jpeg", "jpg", "png", "tiff"],
+     "file_count": 5, "size_bytes": 6430},
+    {"category": "documents", "title": "Документы", "formats": ["pdf", "txt"],
+     "file_count": 2, "size_bytes": 1500},
+    {"category": "spreadsheets", "title": "Таблицы", "formats": ["csv"],
+     "file_count": 2, "size_bytes": 900},
+    {"category": "archives", "title": "Архивы и сжатые данные", "formats": ["gz"],
+     "file_count": 1, "size_bytes": 5000},
+    {"category": "code", "title": "Исходный код и скрипты", "formats": ["py"],
+     "file_count": 1, "size_bytes": 700},
+    {"category": "data", "title": "Данные и конфиги", "formats": ["log", "yaml", "yml"],
+     "file_count": 3, "size_bytes": 150},
+    {"category": "no_extension", "title": "Без расширения", "formats": ["(none)"],
+     "file_count": 2, "size_bytes": 30}
+  ],
+  "total_categories": 7,
+  "total_formats": 13,
+  "total_files": 16,
+  "total_size_bytes": 14710,
+  "dirs_scanned": 7,
+  "skipped_dirs": 0,
+  "elapsed_ms": 4.1
+}
+```
+
+Как это устроено:
+
+- **Справочник категорий — `app/core/categories.py`**, единственное место для правок. Категории:
+  `images`, `video`, `audio`, `documents`, `spreadsheets`, `presentations`, `ebooks`,
+  `archives`, `executables`, `code`, `web`, `data`, `fonts`, `databases`, `disk_images`,
+  `cad_3d`, `no_extension`, `other` (240 расширений).
+- **Пустые категории не попадают в ответ** — иначе на любой папке получаешь 18 блоков, где 15 пустых.
+- **`no_extension` и `other` разделены**: файлы без расширения (`README`, `.gitignore`) — не то же
+  самое, что незнакомое расширение (`.qqq`).
+- **Тип определяется только по расширению** (по вашему выбору) — содержимое файлов не читается,
+  поэтому переименованный `photo.jpg.txt` попадёт в `documents`. Быстро, но не защищено от подделки.
+- **Инварианты**: `total_files` == сумма `file_count` по категориям, `total_size_bytes` == сумма
+  `size_bytes`, каждый формат ровно в одной категории. Это проверяется тестами, а на бою при
+  расхождении в лог пишется `error` — молча отдавать неверные суммы хуже, чем шуметь.
+- **`validate_catalog()`** (вызывается в тестах) падает на дублях в справочнике, а на бою дубль
+  не роняет приложение: побеждает первое вхождение, конфликт пишется в лог `warning` и виден через
+  `find_conflicts()`. Это важно — раньше дубль ломал импорт и **все** эндпоинты сразу.
+  Валидатор уже поймал две реальные коллизии: `.ts` (TypeScript vs MPEG-TS → отдан `code`) и
+  `.obj` (объектный файл компилятора vs 3D-модель Wavefront → оставлен в `cad_3d`).
+  Все неоднозначности выписаны комментарием в `categories.py` — меняются одной строкой.
+
 ## Что внутри
 
 | Файл | Роль |
 |---|---|
-| `app/api/routes.py` | сам эндпоинт: валидация → `run_in_threadpool(scan)` → ответ |
-| `app/services/scanner.py` | обход на `os.scandir` (быстрее `os.walk`: тип записи из кэша readdir, без лишних `stat`) |
+| `app/api/routes.py` | оба эндпоинта: валидация → `run_in_threadpool(scan)` → ответ |
+| `app/services/scanner.py` | обход на `os.scandir` (быстрее `os.walk`: тип записи из кэша readdir, без лишних `stat`); `scan_directory` — все форматы, `find_files_by_format` — поиск по одному |
 | `app/services/paths.py` | `resolve(strict=True)` + проверка `is_relative_to(ALLOWED_ROOTS)` — защита от path traversal |
-| `app/core/logging.py` | JSON-логгер + `ContextVar` с `request_id` |
+| `app/core/log_config.py` | JSON-логгер + `ContextVar` с `request_id`. **Не** называется `logging.py` — см. «Частая ошибка» ниже |
 | `app/main.py` | middleware: `request_id`, access-log, обработка необработанных исключений |
 
 Решения, которые важны на практике:
@@ -92,3 +207,130 @@ python -m pytest -q             # 11 passed
 - Кэш (`cachetools`/Redis) по ключу `(путь, recursive, mtime)` — если эндпоинт дёргают часто по тем же директориям.
 - Стриминг результата при очень больших деревьях.
 - Аутентификация (API-key / OAuth) — сейчас эндпоинт открыт.
+
+## Частая ошибка: модуль затмевает stdlib
+
+Если положить файл `logging.py` **в корень проекта** (рядом с точкой входа), приложение падает с:
+
+```
+AttributeError: module 'logging' has no attribute 'Filter'
+(considering renaming '.../logging.py' since it has the same name
+ as the standard library module named 'logging' and prevents importing that standard library module)
+```
+
+Причина: `logging`, `json`, `queue`, `types`, `select`, `code`, `copy` — это **top-level модули** stdlib. Python ищет их в `sys.path`, и текущая директория стоит там первой, поэтому локальный `logging.py` выигрывает у стандартного. Внутри него `import logging` возвращает сам себя — у него, естественно, нет `Filter`.
+
+Почему `app/core/logging.py` (изначальный вариант) работал: внутри пакета `import logging` — абсолютный импорт, `app` не является top-level модулем `logging`, поэтому находится stdlib. Ошибка воспроизводится именно когда файл лежит в корне **или** когда запуск идёт из директории, где лежит `logging.py`.
+
+Что делать:
+
+1. Переименовать файл: `logging.py` → `log_config.py` / `app_logging.py` (`logging_setup.py` тоже плох — нет, безопасен, но лучше избегать префиксов путаницы). **Не** пытайтесь «починить» это через `sys.path`-хаки или `importlib` — переименование надёжнее и дешевле.
+2. Убедиться, что в корне нет других «затмителей» stdlib.
+
+Проверить проект на такие файлы:
+
+```bash
+python tools/check_shadowing.py .
+```
+
+Если хочется жёстко запрещать это в CI — добавьте `.pth`-файл нельзя, но можно уронить сборку тем же скриптом (exit code 1).
+
+## Частая ошибка №2: `ModuleNotFoundError: No module named 'app'`
+
+Трейс: `uvicorn.config.load_app` → `import_from_string` → `ModuleNotFoundError: No module named 'app'`.
+
+Ошибка не про uvicorn и не про код приложения — **uvicorn не может импортировать пакет `app`**. Две причины, обе проверяются за 5 секунд:
+
+### 1. Структура плоская, а команда ждёт пакет
+
+Если файлы лежат так:
+
+```
+disk_clear/
+├── main.py          # ← FastAPI-приложение здесь
+├── log_config.py
+└── scanner.py
+```
+
+то `uvicorn app.main:app` ищет **пакет** `app` с файлом `main.py` внутри. Его нет → ошибка.
+
+**Лечение** (одно из двух):
+
+```powershell
+# а) правильная команда для плоской структуры
+python -m uvicorn main:app --reload
+```
+
+```powershell
+# б) привести к структуре пакета
+cd disk_clear
+New-Item -ItemType Directory app
+Move-Item main.py app\main.py
+Move-Item log_config.py app\log_config.py
+New-Item -ItemType File app\__init__.py
+# затем поправить импорты: from app.log_config import ... / from app.scanner import ...
+python -m uvicorn app.main:app --reload
+```
+
+⚠️ `__init__.py` обязателен: без него это namespace-пакет, и относительные импорты внутри пакета ломаются по-разному в зависимости от способа запуска.
+
+### 2. Запуск из неправильной рабочей директории
+
+`uvicorn app.main:app` ищет `app` в `sys.path`, куда входит **текущая директория**. Если PyCharm запускает с `Working directory` = `C:\`, а проект в `C:\Users\evgeniy.butkov\PycharmProjects\disk_clear`, то `app` не найдётся.
+
+**Лечение в PyCharm:** `Run → Edit Configurations…` → поле **Working directory** → указать корень проекта (`...\disk_clear`), где лежит папка `app`.
+
+**Лечение в коде:** запускайте `run.py` из корня проекта — он не зависит от Working directory, потому что Python добавляет в `sys.path` директорию скрипта:
+
+```bash
+python run.py            # работает из любой папки
+```
+
+### Почему падал именно дочерний процесс
+
+В трейсе `spawn.py` / `Process SpawnProcess-2`: под Windows uvicorn с `reload=True` стартует импорт приложения в дочернем процессе через `spawn`. Поэтому ошибка импорта появляется в отдельном процессе, а не в том, что вы запустили, — читать трейс сверху вниз бесполезно, смотреть надо на **последнюю строку** (`ModuleNotFoundError`), а не на глубину стека.
+
+### Быстрая диагностика
+
+```powershell
+python -c "import app; print(app.__file__)"     # найдётся ли пакет вообще
+python -c "import sys; print(sys.path[0])"      # откуда ищется (рабочая директория)
+Get-Location                                    # где вы на самом деле
+```
+
+Если первая команда падает — дело в структуре/рабочей директории, а не в коде.
+
+## Цвета логирования по уровням
+
+| Уровень | Цвет | ANSI |
+|---|---|---|
+| `DEBUG` | серый (приглушённый) | `90` |
+| `INFO` | зелёный | `32` |
+| `WARNING` | жёлтый | `33` |
+| `ERROR` | красный | `31` |
+| `CRITICAL` | белый на красном + жирный | `1;41;97` |
+
+Посмотреть, как это выглядит:
+
+```bash
+python -m tools.demo_colors          # текстовый формат
+python -m tools.demo_colors --json   # JSON с подсветкой
+```
+
+Цвет применяется по-разному в зависимости от формата:
+
+- **Текстовый** (`LOG_JSON=0`): красится только метка уровня, время приглушено, `request_id` — циан, `extra={...}` — серым. Удобно читать глазами.
+- **JSON** (`LOG_JSON=1`): цвет оборачивает **всю строку целиком**, а не значение поля `"level"`. Это принципиально: если покрасить значение внутри JSON, строка перестанет парситься. `JsonFormatter(color=True)` остаётся валидным JSON после снятия ANSI.
+
+Почему цвета не «всегда включены» — `color="auto"` по умолчанию:
+
+- в пайпе (`uvicorn ... | jq`) и при записи в файл цвета **автоматически выключаются**, иначе `jq`/`grep` ломаются на escape-последовательностях;
+- `NO_COLOR=1` — стандарт [no-color.org](https://no-color.org), уважается всегда; `FORCE_COLOR=1` — наоборот, включает принудительно (важно для `| less -R`);
+- `TERM=dumb` → без цветов;
+- Windows: современные терминалы (Windows Terminal, PyCharm, VSCode) понимают ANSI из коробки; в старом `conhost` вы увидите `←[32m`, поэтому там цвета просто не включатся (`isatty` есть, но VT выключен — если такое случится, поставьте `LOG_COLOR=never`).
+
+Задать жёстко: `LOG_COLOR=always` (или `never`) в `.env` / Run Configuration.
+
+### Бонус: не спамим при закрытом пайпе
+
+`SafeStreamHandler` глушит `BrokenPipeError`. Без него `uvicorn app.main:app | head -20` печатает десятки блоков `--- Logging error ---` с трейсбеками — знакомая картина при отладке через `head`/`grep -m1`.

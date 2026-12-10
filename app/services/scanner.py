@@ -11,6 +11,13 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.core.categories import (
+    CATEGORY_NAMES,
+    CATEGORY_NO_EXTENSION,
+    OTHER,
+    category_order,
+    extension_to_category,
+)
 from app.core.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -208,3 +215,62 @@ def find_files_by_format(
 
     found.sort()
     return FindResult(files=found, dirs_scanned=dirs_scanned, skipped_dirs=skipped_dirs)
+
+
+# ─── Группировка форматов по категориям ──────────────────────────────────────
+@dataclass(slots=True)
+class CategoryGroup:
+    category: str
+    title: str
+    formats: list[str]          # отсортированы
+    file_count: int
+    size_bytes: int
+
+
+def group_by_category(result: ScanResult) -> list[CategoryGroup]:
+    """Раскладывает результат scan_directory по категориям из app/core/categories.py.
+
+    Работает поверх уже собранной статистики: второй обход диска не нужен.
+
+    Инварианты:
+    * каждое расширение попадает ровно в одну категорию;
+    * сумма file_count по категориям == result.total_files;
+    * пустые категории в результат не включаются.
+    """
+    ext_to_cat = extension_to_category()
+
+    buckets: dict[str, list[str]] = defaultdict(list)
+    counts: dict[str, int] = defaultdict(int)
+    sizes: dict[str, int] = defaultdict(int)
+
+    for fmt, count in result.counts.items():
+        if fmt == NO_EXTENSION:                 # "(none)" из detect_format
+            category = CATEGORY_NO_EXTENSION
+        else:
+            category = ext_to_cat.get(fmt, OTHER)
+
+        buckets[category].append(fmt)
+        counts[category] += count
+        sizes[category] += result.sizes.get(fmt, 0)
+
+    groups = [
+        CategoryGroup(
+            category=category,
+            title=CATEGORY_NAMES.get(category, category),
+            formats=sorted(buckets[category]),
+            file_count=counts[category],
+            size_bytes=sizes[category],
+        )
+        for category in category_order()
+        if buckets.get(category)
+    ]
+
+    # страховка: если в справочник добавили категорию, но забыли имя — не теряем файлы
+    for category in buckets:
+        if category not in CATEGORY_NAMES:
+            groups.append(
+                CategoryGroup(category, category, sorted(buckets[category]),
+                              counts[category], sizes[category])
+            )
+
+    return groups
