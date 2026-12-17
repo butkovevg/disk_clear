@@ -1,1 +1,15 @@
 venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.cache/
+
+# локальные БД (catalog.db и т.п.)
+*.db
+*.db-wal
+*.db-shm
+
+# локальные артефакты, в репозиторий не тянем
+.env
+uploads/
+disk_clear.zip
