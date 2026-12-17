@@ -19,9 +19,17 @@
 # вариант 1 — из Python (создаст папку, включит WAL)
 python -m app.db.init_db --db catalog.db
 
-# вариант 2 — чистый SQL
+# вариант 2 — чистый SQL (bash / Linux / macOS)
 sqlite3 catalog.db < migrations/001_init.sql
+
+# вариант 2 для Windows PowerShell: '<' там не поддерживается
+Get-Content .\migrations\001_init.sql -Raw | sqlite3 catalog.db   # нужен sqlite3.exe в PATH
 ```
+
+**Если `python -m app.db.init_db` отвечает `No module named app.db.init_db`** —
+в рабочей папке неполная копия кода (есть `app/db`, но нет `init_db.py`).
+Проверка: `Get-ChildItem app\db` (Windows) / `ls app/db` (bash) — внутри должны быть
+`__init__.py`, `connection.py`, `registry.py`, `hashing.py`, `init_db.py`.
 
 Это необязательно: эндпоинт сам применяет миграции при первом обращении
 (путь задаётся `DB_PATH`, по умолчанию `catalog.db` в текущей папке).

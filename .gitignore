@@ -1,4 +1,5 @@
 venv/
+.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -9,7 +10,11 @@ __pycache__/
 *.db-wal
 *.db-shm
 
+# патчи для переноса коммитов (распаковываются сюда при необходимости)
+patches/
+
 # локальные артефакты, в репозиторий не тянем
 .env
 uploads/
 disk_clear.zip
+disk_clear-updates.bundle

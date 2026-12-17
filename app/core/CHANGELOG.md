@@ -99,6 +99,14 @@
 | `docs_db.md` | создан (переписан под новую схему) |
 | `README.md` | раздел «База данных», строка `DB_PATH`, строки в «Что внутри» |
 
+### 8. docs: команды для Windows / PowerShell
+
+| Файл | Изменение |
+|---|---|
+| `README.md` | примечание: `<` не работает в PowerShell; альтернативы `Get-Content ... \| sqlite3` и `python -m app.db.init_db` |
+| `docs_db.md` | блок «Создание БД» дополнен PowerShell-вариантом и диагностикой ошибки `No module named app.db.init_db` |
+| `CHANGELOG.md` | этот блок |
+
 ---
 
 ## Текущее состояние

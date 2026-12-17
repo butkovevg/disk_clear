@@ -186,6 +186,11 @@ curl http://127.0.0.1:8000/api/v1/registry/ids
 - **`phash`/`dhash` — 64 бита**: хранятся через `to_db_signed` (`app/db/hashing.py`),
   иначе SQLite молча отдаёт REAL и теряет младшие биты.
 - Создать БД руками (необязательно): `python -m app.db.init_db --db catalog.db`.
+- **Windows / PowerShell:** оператор `<` там не поддерживается — команда
+  `sqlite3 catalog.db < migrations/001_init.sql` не сработает. Вместо неё:
+  `Get-Content .\migrations\001_init.sql -Raw | sqlite3 catalog.db` (нужен установленный
+  `sqlite3.exe`), либо проще `python -m app.db.init_db --db catalog.db` — он работает
+  в любой ОС и не требует sqlite3 CLI.
 - Подробности и типовые запросы — [docs_db.md](docs_db.md).
 
 ## Что внутри
