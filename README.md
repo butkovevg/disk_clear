@@ -21,6 +21,7 @@ uvicorn app.main:app --reload --port 8000   # из корня проекта!
 | `MAX_DEPTH` | `64` | Максимальная глубина обхода |
 | `LOG_LEVEL` | `INFO` | Уровень логирования |
 | `LOG_JSON` | `1` | `0` → человекочитаемый формат логов |
+| `DB_PATH` | `catalog.db` | Путь к SQLite-реестру контента (создаётся автоматически) |
 
 ## Пример
 
@@ -163,6 +164,30 @@ curl "http://127.0.0.1:8000/api/v1/directory/categories?path=C:\Users\Public"
   `.obj` (объектный файл компилятора vs 3D-модель Wavefront → оставлен в `cad_3d`).
   Все неоднозначности выписаны комментарием в `categories.py` — меняются одной строкой.
 
+## База данных: реестр контента (SQLite)
+
+`GET /api/v1/registry/ids` — выполняет SQL-запрос к таблице `content_registry` и возвращает
+**id с 1 по 11**. Путь к БД задаётся `DB_PATH` (по умолчанию `catalog.db`), схема применяется
+автоматически при первом обращении.
+
+```bash
+curl http://127.0.0.1:8000/api/v1/registry/ids
+```
+
+```json
+{ "ids": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "count": 11 }
+```
+
+- **Схема** — `migrations/001_init.sql`: `id`, `volume_id`, путь, имя, расширение, `media_type`
+  (`PHOTO`/`VIDEO`/`RAW`), размер, хэши (`sha256`, `pixel_sha256`, `phash`, `dhash`),
+  `status`, `notes`, `comment`, `mt`. CHECK-ограничения держат enum-значения.
+- **Вставка записи** — `app/db/registry.py::insert_record()`: одна запись за вызов,
+  нормализация до записи (регистр enum, `.JPG` → `jpg`), возврат `id`.
+- **`phash`/`dhash` — 64 бита**: хранятся через `to_db_signed` (`app/db/hashing.py`),
+  иначе SQLite молча отдаёт REAL и теряет младшие биты.
+- Создать БД руками (необязательно): `python -m app.db.init_db --db catalog.db`.
+- Подробности и типовые запросы — [docs_db.md](docs_db.md).
+
 ## Что внутри
 
 | Файл | Роль |
@@ -172,6 +197,9 @@ curl "http://127.0.0.1:8000/api/v1/directory/categories?path=C:\Users\Public"
 | `app/services/paths.py` | `resolve(strict=True)` + проверка `is_relative_to(ALLOWED_ROOTS)` — защита от path traversal |
 | `app/core/log_config.py` | JSON-логгер + `ContextVar` с `request_id`. **Не** называется `logging.py` — см. «Частая ошибка» ниже |
 | `app/main.py` | middleware: `request_id`, access-log, обработка необработанных исключений |
+| `app/db/registry.py` | `insert_record()` — одна запись в реестр контента |
+| `app/db/connection.py` | подключение SQLite (WAL), миграции, зависимость `get_db` для FastAPI |
+| `migrations/001_init.sql` | схема таблицы `content_registry` |
 
 Решения, которые важны на практике:
 

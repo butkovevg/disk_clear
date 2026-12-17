@@ -74,6 +74,31 @@
 | `README.md` | раздел «3. Форматы по категориям» |
 | `CHANGELOG.md` | создан (этот файл) |
 
+### 7. База данных: реестр контента (SQLite)
+
+Схема сделана по новому ТЗ (упрощена относительно черновика на 5 таблиц): одна таблица
+`content_registry`, одна строка = один физический файл. В репозиторий черновик не попал.
+Плюс докоммичено недостающее из блока 3: коммит `add log_color config + запуск python -m app.main`.
+
+| Файл | Изменение |
+|---|---|
+| `migrations/001_init.sql` | создан. Таблица `content_registry` (15 колонок как в ТЗ), CHECK на `media_type` и `status`, `PRAGMA user_version = 1` |
+| `app/db/connection.py` | создан. `connect` (WAL, `check_same_thread=False`), `apply_migrations`, `init_db`, `get_db` (зависимость FastAPI), `normalize_enum`, `normalize_extension` |
+| `app/db/registry.py` | создан. `insert_record()` — одна запись за вызов, нормализация до записи, возврат id |
+| `app/db/hashing.py` | создан. `to_db_signed`/`from_db_signed`/`hamming_distance` — 64-битные `phash`/`dhash` в signed INTEGER |
+| `app/db/init_db.py` | создан. CLI `python -m app.db.init_db --db ... [--check]` |
+| `app/db/__init__.py` | создан. Реэкспорт API слоя |
+| `app/api/routes.py` | `GET /api/v1/registry/ids` + константа `REGISTRY_IDS_SQL` (`id BETWEEN 1 AND 11`) |
+| `app/schemas.py` | `RegistryIdsResponse {ids, count}` |
+| `app/core/config.py` | `db_path` (env `DB_PATH`, по умолчанию `catalog.db`) |
+| `.env.example` | `DB_PATH=catalog.db` |
+| `.gitignore` | `*.db`, `__pycache__/`, `.pytest_cache/`, `uploads/`, `disk_clear.zip`, `.env` |
+| `tests/test_schema.py` | создан. 24 теста: колонки как в ТЗ, CHECK, NOT NULL, автоинкремент, `insert_record` |
+| `tests/test_hashing.py` | создан. 10 тестов: round-trip, OverflowError/REAL, Хэмминг |
+| `tests/test_registry_api.py` | создан. 6 тестов эндпоинта (пусто / 11 записей / 15 → обрезка) |
+| `docs_db.md` | создан (переписан под новую схему) |
+| `README.md` | раздел «База данных», строка `DB_PATH`, строки в «Что внутри» |
+
 ---
 
 ## Текущее состояние
@@ -82,23 +107,30 @@
 app/
 ├── main.py                  middleware, создание приложения
 ├── schemas.py               все Pydantic-модели ответов
-├── api/routes.py            3 эндпоинта + /health
+├── api/routes.py            4 эндпоинта + /health
 ├── core/
-│   ├── config.py            настройки из env
+│   ├── config.py            настройки из env (в т.ч. DB_PATH)
 │   ├── log_config.py        логирование + цвета
 │   └── categories.py        справочник категорий форматов
+├── db/
+│   ├── connection.py        connect/миграции/get_db
+│   ├── registry.py          insert_record() — одна запись
+│   ├── hashing.py           phash/dhash как signed INTEGER
+│   └── init_db.py           CLI инициализации БД
 └── services/
     ├── paths.py             валидация пути
     └── scanner.py           обход диска: формат, поиск, группировка
-tests/     test_api.py (36 тестов), make_fixtures.py
+migrations/ 001_init.sql     схема content_registry
+tests/     test_api.py, test_schema.py, test_hashing.py, test_registry_api.py, make_fixtures.py
 tools/     check_shadowing.py, demo_colors.py
 ```
 
-Тесты: **36 passed**. Эндпоинты:
+Тесты: **79 passed**. Эндпоинты:
 
 | Метод | Назначение |
 |---|---|
 | `GET /api/v1/directory/formats` | все форматы в директории + статистика |
 | `GET /api/v1/files/find` | файлы по одному формату, пути + пагинация |
 | `GET /api/v1/directory/categories` | те же форматы, но по категориям |
+| `GET /api/v1/registry/ids` | SQL-выборка id с 1 по 11 из реестра контента |
 | `GET /health` | живость |
