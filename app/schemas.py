@@ -73,3 +73,10 @@ class DirectoryCategoriesResponse(BaseModel):
     dirs_scanned: int = Field(description="Сколько директорий просмотрено")
     skipped_dirs: int = Field(description="Сколько директорий пропущено из-за ошибок доступа")
     elapsed_ms: float = Field(description="Время выполнения в миллисекундах")
+
+
+class RegistryIdsResponse(BaseModel):
+    """id записей реестра контента: SQL-выборка диапазона 1..11 (по ТЗ)."""
+
+    ids: list[int] = Field(description="id по возрастанию, каждый в диапазоне 1..11")
+    count: int = Field(description="Сколько id вернулось (0..11)")

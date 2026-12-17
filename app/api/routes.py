@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.core.log_config import get_logger
+from app.db.connection import get_db
 from app.schemas import (
     DirectoryCategoriesResponse,
     DirectoryFormatsResponse,
     FindByFormatResponse,
     FormatCategory,
     FormatStat,
+    RegistryIdsResponse,
 )
 from app.services.paths import PathNotAllowedError, resolve_directory
 from app.services.scanner import (
@@ -398,3 +401,27 @@ async def get_directory_categories(
         skipped_dirs=result.skipped_dirs,
         elapsed_ms=elapsed_ms,
     )
+
+
+# ─── Реестр контента (SQLite) ───────────────────────────────────────────────
+
+# По ТЗ: для выборки выполняется SQL-запрос, возвращающий id с 1 по 11.
+REGISTRY_IDS_SQL = """
+    SELECT id
+      FROM content_registry
+     WHERE id BETWEEN 1 AND 11
+     ORDER BY id
+"""
+
+
+@router.get(
+    "/api/v1/registry/ids",
+    response_model=RegistryIdsResponse,
+    summary="id реестра контента с 1 по 11",
+)
+def registry_ids(db: sqlite3.Connection = Depends(get_db)) -> RegistryIdsResponse:
+    """Запрашивает у БД id записей content_registry в диапазоне 1..11."""
+    rows = db.execute(REGISTRY_IDS_SQL).fetchall()
+    ids = [row["id"] for row in rows]
+    logger.info("registry ids selected", extra={"count": len(ids)})
+    return RegistryIdsResponse(ids=ids, count=len(ids))

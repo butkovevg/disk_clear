@@ -9,6 +9,9 @@ from __future__ import annotations
 import logging
 import sqlite3
 from pathlib import Path
+from typing import Iterator
+
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +26,15 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     * WAL — параллельное чтение во время записи (сканер пишет, UI читает).
     * busy_timeout — вместо мгновенного 'database is locked'.
     * row_factory — строки как объекты с доступом по имени колонки.
+    * check_same_thread=False — эндпоинты FastAPI выполняются в threadpool,
+      поэтому соединение, созданное в одном потоке, используется в другом.
+      Это безопасно: на каждый запрос создаётся свежее соединение (get_db),
+      а тесты используют соединение последовательно, без параллельного доступа.
     """
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
+    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
@@ -66,6 +73,20 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
     version = apply_migrations(conn)
     logger.info("database ready", extra={"db": str(db_path), "schema_version": version})
     return conn
+
+
+def get_db() -> Iterator[sqlite3.Connection]:
+    """FastAPI-зависимость: соединение на один запрос.
+
+    Схема доводится до актуальной версии (идемпотентно и дёшево — проверка
+    user_version), после ответа соединение закрывается.
+    """
+    conn = connect(get_settings().db_path)
+    try:
+        apply_migrations(conn)
+        yield conn
+    finally:
+        conn.close()
 
 
 # ─── Нормализация значений ───────────────────────────────────────────────────

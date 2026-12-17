@@ -39,6 +39,9 @@ class Settings:
     max_files: int = _int_env("MAX_FILES", 200_000)
     max_depth: int = _int_env("MAX_DEPTH", 64)
 
+    # SQLite: реестр контента. Недостающие папки создаются автоматически.
+    db_path: str = os.getenv("DB_PATH", "catalog.db")
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
