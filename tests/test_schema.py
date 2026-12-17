@@ -58,7 +58,7 @@ def test_init_is_idempotent(tmp_path):
     conn = init_db(path)
     conn.close()
     conn = init_db(path)                      # второй раз — без ошибок
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     conn.close()
 
 
@@ -75,7 +75,7 @@ def test_connect_creates_parent_directory(tmp_path):
 
 
 def test_apply_migrations_returns_current_version(db):
-    assert apply_migrations(db) == 1
+    assert apply_migrations(db) == 2
 
 
 # ─── Колонки — ровно как в ТЗ ───────────────────────────────────────────────
@@ -130,13 +130,38 @@ def test_status_defaults_to_unprocessed(db):
 @pytest.mark.parametrize(
     "column,value",
     [
-        ("volume_id", None), ("relative_path", None), ("filename", None),
-        ("extension", None), ("media_type", None), ("file_size", None),
+        ("volume_id", None), ("relative_path", None),
+        ("filename", None), ("extension", None),
     ],
 )
 def test_required_columns_cannot_be_null(db, column, value):
+    """Оставшиеся NOT NULL после миграции 002."""
     with pytest.raises(sqlite3.IntegrityError):
         insert_row(db, **{column: value})
+
+
+def test_migration_002_makes_media_type_and_file_size_nullable(db):
+    """002: media_type и file_size допускают None (недоступные параметры)."""
+    info = {r["name"]: r for r in db.execute("PRAGMA table_info(content_registry)")}
+    assert info["media_type"]["notnull"] == 0
+    assert info["file_size"]["notnull"] == 0
+    # остальные NOT NULL не тронуты
+    assert info["volume_id"]["notnull"] == 1
+    assert info["relative_path"]["notnull"] == 1
+    assert info["filename"]["notnull"] == 1
+    assert info["extension"]["notnull"] == 1
+    assert info["status"]["notnull"] == 1
+
+
+def test_row_with_none_parameters_is_stored(db):
+    """Строка с None в media_type/file_size сохраняется (после 002)."""
+    id_ = insert_row(db, media_type=None, file_size=None, sha256=None)
+    row = db.execute(
+        "SELECT media_type, file_size, sha256 FROM content_registry WHERE id=?", (id_,)
+    ).fetchone()
+    assert row["media_type"] is None
+    assert row["file_size"] is None
+    assert row["sha256"] is None
 
 
 def test_hashes_are_nullable(db):
