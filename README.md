@@ -185,6 +185,9 @@ curl http://127.0.0.1:8000/api/v1/registry/ids
   нормализация до записи (регистр enum, `.JPG` → `jpg`), возврат `id`.
 - **`phash`/`dhash` — 64 бита**: хранятся через `to_db_signed` (`app/db/hashing.py`),
   иначе SQLite молча отдаёт REAL и теряет младшие биты.
+- **Добавление по пути** — `add_file_by_path(conn, путь)`: заполняет строку из метаданных
+  файла (имя, расширение, медиатип, размер, sha256); что не удалось получить — `None`.
+  Логирует `DEBUG`…`ERROR`. Подробности — [docs_db.md](docs_db.md).
 - Создать БД руками (необязательно): `python -m app.db.init_db --db catalog.db`.
 - **Windows / PowerShell:** оператор `<` там не поддерживается — команда
   `sqlite3 catalog.db < migrations/001_init.sql` не сработает. Вместо неё:

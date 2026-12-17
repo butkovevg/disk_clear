@@ -107,6 +107,19 @@
 | `docs_db.md` | блок «Создание БД» дополнен PowerShell-вариантом и диагностикой ошибки `No module named app.db.init_db` |
 | `CHANGELOG.md` | этот блок |
 
+### 9. add_file_by_path: строка реестра по пути к файлу
+
+| Файл | Изменение |
+|---|---|
+| `migrations/002_nullable_columns.sql` | создан. `media_type` и `file_size` допускают NULL (пересоздание таблицы, т.к. SQLite не умеет DROP NOT NULL); `user_version = 2` |
+| `app/db/connection.py` | `SCHEMA_VERSION = 2` |
+| `app/db/registry.py` | `+ add_file_by_path()`: filename/relative_path/extension из пути, media_type по расширению (RAW-набор → RAW, images → PHOTO, video → VIDEO), file_size из stat, sha256 чтением; недоступное → None; логи DEBUG/INFO/WARNING/ERROR; `insert_record()`: `file_size`/`media_type` теперь опциональны |
+| `tests/test_add_file.py` | создан. 16 тестов: существующий/отсутствующий/директория, RAW/видео/нет расширения/неизвестное, kwargs, `with_sha256=False`, ValueError, ERROR в логах, DEBUG-детали |
+| `tests/test_schema.py` | NOT NULL-тесты приведены к 002 (`media_type`/`file_size` nullable), `user_version = 2` |
+| `docs_db.md` | секция «Добавление файла по пути»: таблицы параметров, полей, уровней логирования |
+| `README.md` | пункт про `add_file_by_path` |
+| `CHANGELOG.md` | этот блок |
+
 ---
 
 ## Текущее состояние
@@ -122,18 +135,18 @@ app/
 │   └── categories.py        справочник категорий форматов
 ├── db/
 │   ├── connection.py        connect/миграции/get_db
-│   ├── registry.py          insert_record() — одна запись
+│   ├── registry.py          insert_record(), add_file_by_path()
 │   ├── hashing.py           phash/dhash как signed INTEGER
 │   └── init_db.py           CLI инициализации БД
 └── services/
     ├── paths.py             валидация пути
     └── scanner.py           обход диска: формат, поиск, группировка
-migrations/ 001_init.sql     схема content_registry
+migrations/ 001, 002        схема content_registry + nullable-миграция
 tests/     test_api.py, test_schema.py, test_hashing.py, test_registry_api.py, make_fixtures.py
 tools/     check_shadowing.py, demo_colors.py
 ```
 
-Тесты: **79 passed**. Эндпоинты:
+Тесты: **95 passed**. Эндпоинты:
 
 | Метод | Назначение |
 |---|---|

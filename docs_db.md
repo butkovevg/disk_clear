@@ -12,6 +12,8 @@
 | `tests/test_schema.py` | 24 теста: колонки, CHECK, NOT NULL, автоинкремент, вставка |
 | `tests/test_hashing.py` | 10 тестов: round-trip, OverflowError/REAL, Хэмминг |
 | `tests/test_registry_api.py` | 6 тестов эндпоинта `/api/v1/registry/ids` |
+| `migrations/002_nullable_columns.sql` | `media_type` и `file_size` допускают NULL (пересоздание таблицы — SQLite не умеет DROP NOT NULL) |
+| `tests/test_add_file.py` | 16 тестов `add_file_by_path`: существующий/отсутствующий файл, классификация, уровни логов |
 
 ## Создание БД
 
@@ -45,8 +47,8 @@ Get-Content .\migrations\001_init.sql -Raw | sqlite3 catalog.db   # нужен s
 | `relative_path` | TEXT NOT NULL | путь от корня диска (включая папки) |
 | `filename` | TEXT NOT NULL | имя файла |
 | `extension` | TEXT NOT NULL | расширение, нижний регистр без точки |
-| `media_type` | TEXT NOT NULL | `PHOTO` / `VIDEO` / `RAW` (CHECK) |
-| `file_size` | INTEGER NOT NULL | размер в байтах |
+| `media_type` | TEXT, NULL разрешён (002) | `PHOTO` / `VIDEO` / `RAW` (CHECK); NULL = расширение неизвестно |
+| `file_size` | INTEGER, NULL разрешён (002) | размер в байтах; NULL = файл не найден/не читается |
 | `sha256` | TEXT | точный хэш файла (может быть NULL — ещё не посчитан) |
 | `pixel_sha256` | TEXT | хэш пикселей без метаданных |
 | `phash` | INTEGER | 64-бит перцептивный хэш |
@@ -63,8 +65,13 @@ Get-Content .\migrations\001_init.sql -Raw | sqlite3 catalog.db   # нужен s
 - **`sha256` не UNIQUE — осознанно.** Строка описывает файл, а не контент:
   два снимка на разных дисках с одним содержимым живут двумя строками с одним хэшем.
   Дедупликация — это `WHERE sha256 = ? GROUP BY sha256`, отдельным запросом.
-- **Версия схемы** в `PRAGMA user_version`. Следующая миграция — `002_*.sql`,
-  `apply_migrations()` применит её сам, повторный запуск идемпотентен.
+- **Миграция 002: `media_type` и `file_size` стали NULLABLE.** Метод
+  `add_file_by_path()` обязан уметь сохранить строку с None там, где параметр
+  получить не удалось. SQLite не умеет `DROP NOT NULL`, поэтому 002 пересоздаёт
+  таблицу (копирование данных + rename). Остальные NOT NULL не тронуты.
+- **Версия схемы** в `PRAGMA user_version` — сейчас **2** (`001` + `002`).
+  Следующая миграция — `003_*.sql`, `apply_migrations()` применит её сам,
+  повторный запуск идемпотентен.
 
 ## Вставка записи
 
@@ -88,6 +95,46 @@ id_ = insert_record(
 ```
 
 Один вызов — одна строка, возвращается `id`.
+
+## Добавление файла по пути: `add_file_by_path()`
+
+```python
+from app.db.connection import init_db
+from app.db.registry import add_file_by_path
+
+conn = init_db("catalog.db")
+row = add_file_by_path(conn, r"C:\DCIM\100PHOTO\IMG_0001.JPG", volume_id=1)
+print(row)   # строка КАК ОНА ЛЕГЛА В БД: полный SELECT по id
+```
+
+| Параметр | По умолчанию | Смысл |
+|---|---|---|
+| `conn` | — | соединение из `init_db()` / `connect()` |
+| `file_path` | — | полный путь к файлу |
+| `volume_id` | `1` | справочника дисков пока нет — диск задаётся вызывающим |
+| `status` | `UNPROCESSED` | статус решения |
+| `notes`, `comment` | `None` | свободные поля |
+| `with_sha256` | `True` | считать ли точный хэш (чтение файла кусками) |
+
+Что заполняется из файла, а что остаётся `None`:
+
+| Поле | Источник | Если не удалось |
+|---|---|---|
+| `filename`, `relative_path`, `extension` | сам путь | `extension=""` если расширения нет |
+| `media_type` | расширение: RAW-набор → `RAW`, `images` → `PHOTO`, `video` → `VIDEO` | `None` (неизвестное расширение) |
+| `file_size` | `stat()` | `None` — файл не найден/не читается |
+| `sha256` | чтение файла | `None` — нет файла/доступа, или `with_sha256=False` |
+| `pixel_sha256`, `phash`, `dhash` | — | всегда `None`: требуют декодирования изображения (PIL не подключён) |
+| `mt` | — | всегда `None`: семантика поля в ТЗ не раскрыта |
+
+**Уровни логирования** (`app.db.registry`, цвета по уровням из `log_config`):
+
+| Уровень | Когда |
+|---|---|
+| `DEBUG` | разбор пути, классификация расширения, размер, причины каждого `None` |
+| `INFO` | строка успешно добавлена: `id`, путь, размер, медиатип, статус |
+| `WARNING` | файл не найден/не файл, `stat` или чтение не удалось → `file_size`/`sha256` = None |
+| `ERROR` | путь не указывает на файл (`ValueError`) или БД отклонила запись |
 
 ## Эндпоинт
 
