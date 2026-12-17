@@ -22,9 +22,12 @@ def _int_env(name: str, default: int) -> int:
 @dataclass(frozen=True, slots=True)
 class Settings:
     app_name: str = "file-formats-api"
-    log_level: str = os.getenv("LOG_LEVEL", "DEBUG")
+    log_level: str = os.getenv("LOG_LEVEL", "INFO")
     # LOG_JSON=0 -> человекочитаемый формат (удобно локально), по умолчанию JSON
     log_json: bool = os.getenv("LOG_JSON", "1") not in {"0", "false", "False"}
+    # Цвета: auto (только в терминале) | always (всегда) | never (никогда).
+    # NO_COLOR=1 — общепринятый способ отключить (см. no-color.org).
+    log_color: str = os.getenv("LOG_COLOR", "auto").strip().lower()
 
     # Белый список корней: путь из запроса обязан лежать внутри одного из них.
     # Пусто -> ограничения нет (удобно локально, но НЕ безопасно в проде).

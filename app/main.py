@@ -17,7 +17,11 @@ logger = get_logger("app.request")
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    setup_logging(settings.log_level, settings.log_json)
+    setup_logging(
+        settings.log_level,
+        settings.log_json,
+        color=settings.log_color,  # type: ignore[arg-type]
+    )
 
     app = FastAPI(
         title="File Formats API",
@@ -69,3 +73,10 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+if __name__ == "__main__":
+    # Позволяет запускать как `python -m app.main` без знания флагов uvicorn.
+    import uvicorn
+
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
