@@ -136,7 +136,9 @@ print(row)   # строка КАК ОНА ЛЕГЛА В БД: полный SELEC
 | `WARNING` | файл не найден/не файл, `stat` или чтение не удалось → `file_size`/`sha256` = None |
 | `ERROR` | путь не указывает на файл (`ValueError`) или БД отклонила запись |
 
-## Эндпоинт
+## Эндпоинты
+
+### GET /api/v1/registry/ids
 
 ```
 GET /api/v1/registry/ids
@@ -155,6 +157,40 @@ SELECT id FROM content_registry WHERE id BETWEEN 1 AND 11 ORDER BY id
 - Пустая таблица → `{"ids": [], "count": 0}`.
 - Записей больше 11 → всё равно `1..11`: диапазон задан в самом запросе.
 - Записей меньше 11 → возвращаются те, что есть.
+
+### POST /api/v1/registry/files — добавление записи
+
+Тело (только `path` обязателен):
+
+```json
+{
+  "path": "C:\\DCIM\\100PHOTO\\IMG_0001.JPG",
+  "volume_id": 1,
+  "status": "UNPROCESSED",
+  "notes": "со старого диска",
+  "comment": "сверено вручную",
+  "with_sha256": true
+}
+```
+
+**Заполнение атрибутов строки:**
+
+| Атрибут | Откуда берётся |
+|---|---|
+| `path` → `filename`, `relative_path`, `extension` | из запроса, из самого пути |
+| `media_type` | из расширения файла: RAW-набор → `RAW`, `images` → `PHOTO`, `video` → `VIDEO`; иначе `null` |
+| `file_size`, `sha256` | `stat()` и чтение файла; файл не найден/не читается → `null` |
+| `volume_id`, `status`, `notes`, `comment` | из запроса (status нормализуется: `archived` → `ARCHIVED`) |
+| `pixel_sha256`, `phash`, `dhash`, `mt` | всегда `null` (декодирование не подключено / семантика `mt` неизвестна) |
+| `id` | AUTOINCREMENT, присваивается при вставке |
+
+Ответ — полная строка как она легла в БД (все 15 колонок).
+
+| Код | Когда |
+|---|---|
+| `200` | строка создана (в т.ч. файл не найден — `file_size: null`, это не 404) |
+| `400` | путь не указывает на файл, неизвестный `status`, `volume_id: null` |
+| `422` | в теле нет `path` |
 
 ## Хэши: почему нужен to_db_signed
 

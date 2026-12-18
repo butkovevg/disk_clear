@@ -185,9 +185,19 @@ curl http://127.0.0.1:8000/api/v1/registry/ids
   нормализация до записи (регистр enum, `.JPG` → `jpg`), возврат `id`.
 - **`phash`/`dhash` — 64 бита**: хранятся через `to_db_signed` (`app/db/hashing.py`),
   иначе SQLite молча отдаёт REAL и теряет младшие биты.
-- **Добавление по пути** — `add_file_by_path(conn, путь)`: заполняет строку из метаданных
-  файла (имя, расширение, медиатип, размер, sha256); что не удалось получить — `None`.
-  Логирует `DEBUG`…`ERROR`. Подробности — [docs_db.md](docs_db.md).
+- **Добавление через API** — `POST /api/v1/registry/files`:
+
+  ```bash
+  curl -X POST http://127.0.0.1:8000/api/v1/registry/files \
+       -H "Content-Type: application/json" \
+       -d '{"path": "C:\\DCIM\\100PHOTO\\IMG_0001.JPG", "volume_id": 1, "status": "UNPROCESSED"}'
+  ```
+
+  Заполнение атрибутов: **из запроса** — `volume_id`, `status`, `notes`, `comment`;
+  **из файла** — `filename`, `relative_path`, `extension`, `media_type`, `file_size`, `sha256`;
+  недоступное → `null`. Файл не найден → `200` с `file_size: null` (это не 404).
+  Ответ — строка как легла в БД. Коды: `200`, `400` (пустой путь / неизвестный status),
+  `422` (нет `path`). Логирует `DEBUG`…`ERROR` (`add_file_by_path`).
 - Создать БД руками (необязательно): `python -m app.db.init_db --db catalog.db`.
 - **Windows / PowerShell:** оператор `<` там не поддерживается — команда
   `sqlite3 catalog.db < migrations/001_init.sql` не сработает. Вместо неё:
@@ -205,7 +215,7 @@ curl http://127.0.0.1:8000/api/v1/registry/ids
 | `app/services/paths.py` | `resolve(strict=True)` + проверка `is_relative_to(ALLOWED_ROOTS)` — защита от path traversal |
 | `app/core/log_config.py` | JSON-логгер + `ContextVar` с `request_id`. **Не** называется `logging.py` — см. «Частая ошибка» ниже |
 | `app/main.py` | middleware: `request_id`, access-log, обработка необработанных исключений |
-| `app/db/registry.py` | `insert_record()` — одна запись в реестр контента |
+| `app/db/registry.py` | `insert_record()`, `add_file_by_path()` — записи в реестр |
 | `app/db/connection.py` | подключение SQLite (WAL), миграции, зависимость `get_db` для FastAPI |
 | `migrations/001_init.sql` | схема таблицы `content_registry` |
 

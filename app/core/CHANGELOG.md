@@ -120,6 +120,17 @@
 | `README.md` | пункт про `add_file_by_path` |
 | `CHANGELOG.md` | этот блок |
 
+### 10. POST /api/v1/registry/files: метод API для добавления записи
+
+| Файл | Изменение |
+|---|---|
+| `app/schemas.py` | `+ AddFileRequest` (path обязателен; volume_id, status, notes, comment, with_sha256 — со значениями по умолчанию), `+ RegistryFileResponse` (все 15 колонок строки) |
+| `app/api/routes.py` | `+ POST /api/v1/registry/files`: вызывает `add_file_by_path`, `ValueError` → 400, ответ — строка как легла в БД |
+| `tests/test_registry_api.py` | +8 тестов: заполнение атрибутов, файл не найден → 200 с null, нормализация status, 400/422, ответ == строка в БД |
+| `README.md` | curl-пример POST, описание заполнения атрибутов и кодов |
+| `docs_db.md` | секция «Эндпоинты»: POST, таблица «откуда берётся каждый атрибут», таблица кодов |
+| `CHANGELOG.md` | этот блок |
+
 ---
 
 ## Текущее состояние
@@ -146,7 +157,7 @@ tests/     test_api.py, test_schema.py, test_hashing.py, test_registry_api.py, m
 tools/     check_shadowing.py, demo_colors.py
 ```
 
-Тесты: **95 passed**. Эндпоинты:
+Тесты: **103 passed**. Эндпоинты:
 
 | Метод | Назначение |
 |---|---|
@@ -154,4 +165,5 @@ tools/     check_shadowing.py, demo_colors.py
 | `GET /api/v1/files/find` | файлы по одному формату, пути + пагинация |
 | `GET /api/v1/directory/categories` | те же форматы, но по категориям |
 | `GET /api/v1/registry/ids` | SQL-выборка id с 1 по 11 из реестра контента |
+| `POST /api/v1/registry/files` | добавить запись в реестр по пути файла |
 | `GET /health` | живость |
