@@ -80,3 +80,37 @@ class RegistryIdsResponse(BaseModel):
 
     ids: list[int] = Field(description="id по возрастанию, каждый в диапазоне 1..11")
     count: int = Field(description="Сколько id вернулось (0..11)")
+
+
+class AddFileRequest(BaseModel):
+    """Тело POST /api/v1/registry/files: путь к файлу + атрибуты строки."""
+
+    path: str = Field(description="Полный путь к файлу (на сервере)")
+    volume_id: int = Field(default=1, description="На каком диске; справочника дисков пока нет")
+    status: str = Field(
+        default="UNPROCESSED",
+        description="UNPROCESSED | ARCHIVED | BLACKLISTED | QUARANTINE | DUPLICATE_SIMILAR | DOCUMENTS",
+    )
+    notes: str | None = Field(default=None, description="Свободная заметка")
+    comment: str | None = Field(default=None, description="Комментарий")
+    with_sha256: bool = Field(default=True, description="Считать ли sha256 (чтение файла)")
+
+
+class RegistryFileResponse(BaseModel):
+    """Строка content_registry как она легла в БД (все 15 колонок из ТЗ)."""
+
+    id: int = Field(description="Автоинкрементный id")
+    volume_id: int = Field(description="Диск из запроса")
+    relative_path: str = Field(description="Родительский каталог файла")
+    filename: str = Field(description="Имя файла как есть (регистр сохраняется)")
+    extension: str = Field(description="Расширение: нижний регистр без точки; '' — нет расширения")
+    media_type: str | None = Field(description="PHOTO | VIDEO | RAW; null — расширение неизвестно")
+    file_size: int | None = Field(description="Байты из stat(); null — файл не найден/не читается")
+    sha256: str | None = Field(description="64 hex; null — нет файла/доступа или with_sha256=false")
+    pixel_sha256: str | None = Field(description="null: требует декодирования изображения")
+    phash: int | None = Field(description="null: требует декодирования изображения")
+    dhash: int | None = Field(description="null: требует декодирования изображения")
+    status: str = Field(description="Статус решения (нормализован в верхний регистр)")
+    notes: str | None = Field(description="Из запроса")
+    comment: str | None = Field(description="Из запроса")
+    mt: str | None = Field(description="null: семантика поля в ТЗ не раскрыта")

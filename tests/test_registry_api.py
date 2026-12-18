@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -89,3 +91,100 @@ def test_response_shape(db):
     assert set(body) == {"ids", "count"}
     assert all(isinstance(i, int) for i in body["ids"])
     assert body["ids"] == sorted(body["ids"])
+
+
+# ─── POST /api/v1/registry/files: заполнение атрибутов ──────────────────────
+def test_post_add_file_fills_attributes(db, tmp_path):
+    f = tmp_path / "IMG_0001.JPG"
+    f.write_bytes(b"picture")
+    r = client.post("/api/v1/registry/files", json={"path": str(f)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+
+    # атрибуты из файла
+    assert body["filename"] == "IMG_0001.JPG"
+    assert body["extension"] == "jpg"
+    assert body["media_type"] == "PHOTO"
+    assert body["file_size"] == 7
+    assert body["sha256"] == hashlib.sha256(b"picture").hexdigest()
+    assert body["relative_path"] == str(tmp_path)
+    # атрибуты по умолчанию / из запроса
+    assert body["id"] == 1
+    assert body["volume_id"] == 1
+    assert body["status"] == "UNPROCESSED"
+    assert body["notes"] is None and body["comment"] is None
+    assert body["phash"] is None and body["mt"] is None
+
+    # ответ == строка в БД
+    stored = dict(db.execute("SELECT * FROM content_registry WHERE id = 1").fetchone())
+    assert body == stored
+
+
+def test_post_add_file_missing_file_returns_nulls(db, tmp_path):
+    """Файл не найден -> 200 (не 404): строка создаётся, недоступное = null."""
+    r = client.post("/api/v1/registry/files", json={"path": str(tmp_path / "NOPE.jpg")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["file_size"] is None
+    assert body["sha256"] is None
+    assert body["media_type"] == "PHOTO"      # по расширению определяется и так
+    assert body["filename"] == "NOPE.jpg"
+
+
+def test_post_add_file_attributes_from_request(db, tmp_path):
+    f = tmp_path / "a.png"
+    f.write_bytes(b"x")
+    r = client.post(
+        "/api/v1/registry/files",
+        json={
+            "path": str(f),
+            "volume_id": 3,
+            "status": "archived",             # регистр нормализуется
+            "notes": "со старого диска",
+            "comment": "сверено вручную",
+            "with_sha256": False,
+        },
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["volume_id"] == 3
+    assert body["status"] == "ARCHIVED"
+    assert body["notes"] == "со старого диска"
+    assert body["comment"] == "сверено вручную"
+    assert body["sha256"] is None              # отключено параметром
+    assert body["file_size"] == 1              # размер известен всё равно
+
+
+def test_post_add_file_unknown_extension_null_media(db, tmp_path):
+    f = tmp_path / "data.xyz"
+    f.write_bytes(b"123")
+    r = client.post("/api/v1/registry/files", json={"path": str(f)})
+    assert r.status_code == 200, r.text
+    assert r.json()["media_type"] is None
+
+
+def test_post_add_file_bad_status_400(db, tmp_path):
+    f = tmp_path / "a.jpg"
+    f.write_bytes(b"x")
+    r = client.post("/api/v1/registry/files", json={"path": str(f), "status": "DELETED"})
+    assert r.status_code == 400
+    assert "status" in r.json()["detail"]
+
+
+def test_post_add_file_empty_path_400(db):
+    r = client.post("/api/v1/registry/files", json={"path": ""})
+    assert r.status_code == 400
+    assert "на файл" in r.json()["detail"]
+
+
+def test_post_add_file_requires_path_422(db):
+    r = client.post("/api/v1/registry/files", json={})
+    assert r.status_code == 422
+
+
+def test_get_ids_still_works_after_post(db, tmp_path):
+    f = tmp_path / "b.jpg"
+    f.write_bytes(b"x")
+    client.post("/api/v1/registry/files", json={"path": str(f)})
+    body = client.get("/api/v1/registry/ids").json()
+    assert body == {"ids": [1], "count": 1}

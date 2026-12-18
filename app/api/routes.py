@@ -11,12 +11,15 @@ from fastapi.concurrency import run_in_threadpool
 from app.core.config import get_settings
 from app.core.log_config import get_logger
 from app.db.connection import get_db
+from app.db.registry import add_file_by_path
 from app.schemas import (
+    AddFileRequest,
     DirectoryCategoriesResponse,
     DirectoryFormatsResponse,
     FindByFormatResponse,
     FormatCategory,
     FormatStat,
+    RegistryFileResponse,
     RegistryIdsResponse,
 )
 from app.services.paths import PathNotAllowedError, resolve_directory
@@ -425,3 +428,36 @@ def registry_ids(db: sqlite3.Connection = Depends(get_db)) -> RegistryIdsRespons
     ids = [row["id"] for row in rows]
     logger.info("registry ids selected", extra={"count": len(ids)})
     return RegistryIdsResponse(ids=ids, count=len(ids))
+
+
+@router.post(
+    "/api/v1/registry/files",
+    response_model=RegistryFileResponse,
+    summary="Добавить файл в реестр по полному пути",
+)
+def add_registry_file(
+    payload: AddFileRequest,
+    db: sqlite3.Connection = Depends(get_db),
+) -> RegistryFileResponse:
+    """Заполняет строку content_registry и возвращает её как она легла в БД.
+
+    Откуда берётся каждый атрибут:
+      из запроса  — volume_id, status, notes, comment, with_sha256;
+      из файла    — filename, relative_path, extension, media_type, file_size, sha256;
+      по умолчанию/недоступно -> null (media_type/file_size/sha256 и др.).
+    Файл не найден -> 200 с file_size=null (строка создаётся, это не 404).
+    """
+    try:
+        row = add_file_by_path(
+            db,
+            payload.path,
+            volume_id=payload.volume_id,
+            status=payload.status,
+            notes=payload.notes,
+            comment=payload.comment,
+            with_sha256=payload.with_sha256,
+        )
+    except ValueError as exc:
+        # путь не указывает на файл / неизвестный status / не так volume_id
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return RegistryFileResponse(**row)
